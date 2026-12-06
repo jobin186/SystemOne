@@ -18,13 +18,16 @@ def prepare(output,modalities,holdout,limit,load):
             rows=load(REPO,CONFIGS[modality],split=split,streaming=True)
             out=split if modality=="text" else f"{modality}_holdout"
             mismatches=0
+            duplicates=0
             first_mismatch=None
             for source in rows:
                 row=normalize(source,modality,out)
                 key=row["record_id"]
                 if key in seen:
-                    raise ValueError(f"Duplicate record across/in splits: {seen[key]}, {out}")
-                seen[key]=out
+                    if seen[key] != out:
+                        raise ValueError(f"Duplicate record across/in splits: {seen[key]}, {out}")
+                    duplicates+=1
+                    continue
                 try:
                     validate(row["json_schema"],row["reference"])
                 except SchemaMismatch as exc:
@@ -33,9 +36,12 @@ def prepare(output,modalities,holdout,limit,load):
                         first_mismatch=f"{key}: {exc}"
                     if out=="train":
                         continue
+                seen[key]=out
                 splits[out].append(row)
                 if limit and len(splits[out]) >= limit:
                     break
+            if duplicates:
+                print(f"{out}: skipped {duplicates} duplicate record IDs within the split",file=stderr)
             if mismatches:
                 action="skipped" if out=="train" else "retained"
                 print(f"{out}: {action} {mismatches} rows with schema-invalid references "

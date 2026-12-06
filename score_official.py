@@ -1,7 +1,8 @@
 """Call the contest author's public SOB evaluator, not a reimplementation."""
 import argparse,subprocess,sys
 from pathlib import Path
-from sob_contract import read_jsonl,diagnostic,dump
+from tempfile import TemporaryDirectory
+from sob_contract import read_jsonl,diagnostic,dump,loads,write_jsonl
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
@@ -17,5 +18,18 @@ if __name__=="__main__":
         if not {"json_schema"}<=r["input"].keys() or not {"candidate_response","ground_truth"}<=r["output"].keys():
             p.error("Missing official scorer fields.")
     print("Local diagnostic (not the official score):",dump(diagnostic(rows)),flush=True)
-    subprocess.run([sys.executable,str(a.scorer),str(a.responses),"--modality",a.modality,
-                    "--output-root",str(a.out)],check=True)
+    # The upstream scorer accepts structured objects/arrays, not JSON strings.
+    # Preserve the raw model outputs; normalize only the copy given to the scorer.
+    with TemporaryDirectory(prefix="sob-scorer-") as scratch:
+        normalized = Path(scratch) / a.responses.name
+        for r in rows:
+            candidate = r["output"]["candidate_response"]
+            if isinstance(candidate, str):
+                try:
+                    candidate = loads(candidate)
+                except (ValueError, TypeError, RecursionError):
+                    candidate = None
+            r["output"]["candidate_response"] = candidate if isinstance(candidate, (dict, list)) else None
+        write_jsonl(normalized, rows)
+        subprocess.run([sys.executable,str(a.scorer),str(normalized),"--modality",a.modality,
+                        "--output-root",str(a.out)],check=True)
