@@ -47,6 +47,8 @@ The baseline prints the immutable Hugging Face revision. To compare exactly the 
     modal run modal_app.py --mode train --dataset pilot --steps 1 --run smoke-01 --revision FULL_BASE_SHA
     modal run modal_app.py --mode evaluate --dataset pilot --split validation --limit 10 --adapter smoke-01 --run lora-smoke-01
 
+Preparation skips and reports training rows whose published references violate their schemas. The per-split limit counts rows written. Evaluation splits retain published references and report any schema mismatches.
+
 One step checks training and adapter load only. Start a fresh run with the full train split and more steps only once that works. Try short batches first; 8,192 tokens is the default training budget and too-long rows are skipped visibly, never truncated. Use fixed validation rows and the same precision, revision and decode limits. Add compute only if validation moves in the right direction.
 
 Download and score the raw JSONL with the benchmark author's evaluator. Install Git separately if needed.

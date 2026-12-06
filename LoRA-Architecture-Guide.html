@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ml"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LoRA Architecture Guide | System One SOB</title>
+<style>
+:root{color-scheme:light;--ink:#152536;--muted:#466174;--bg:#f0f5f6;--accent:#105f60;--line:#cee0e2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);font-family:system-ui,"Noto Sans Malayalam",Arial,sans-serif;color:var(--ink);line-height:1.65}
+main{max-width:1050px;margin:auto;padding:22px 25px 50px}header{padding:clamp(22px,5vw,54px);background:#123d46;color:#fff;border-radius:17px}
+header p{max-width:42rem;color:#ddf1f1}.label{letter-spacing:.12em;text-transform:uppercase;font-size:.78rem;font-weight:750}
+h1{font-size:clamp(2rem,5.5vw,3.3rem);line-height:1.1;margin:.2em 0}h2{color:var(--accent);margin-top:0}section{background:white;border:1px solid var(--line);border-radius:13px;margin-top:17px;padding:clamp(16px,3vw,29px)}
+nav{margin:15px 0;display:flex;flex-wrap:wrap;gap:9px}nav a{background:white;border:1px solid var(--line);border-radius:25px;padding:5px 12px}a{color:var(--accent)}a:focus{outline:2px solid var(--accent)}
+.stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px}.stat div{background:#eef7f5;border-radius:8px;padding:9px 12px}
+.stat strong{font-size:1.45rem;display:block;color:var(--accent)}.map{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.block{border:1px solid var(--line);border-radius:7px;padding:6px;text-align:center;background:#eef3f5}.block.full{background:#d1ebe5;border-color:#71aaa0}
+.block span{display:block;font:600 1rem ui-monospace,monospace}.block small{display:block;font-size:.64rem}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:.94rem}th,td{border-bottom:1px solid var(--line);vertical-align:top;padding:8px}th{background:#eaf5f1}code{font-family:ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere}
+pre{background:#142634;color:#e6f3f3;padding:15px;border-radius:8px;overflow:auto;font-size:.84rem;line-height:1.58}pre code{overflow-wrap:normal}
+aside{border-left:4px solid #2a887c;background:#eef7f5;padding:9px 15px;margin:14px 0}.scroll{overflow-x:auto}li{margin-bottom:6px}
+@media(max-width:560px){main{padding:10px}.map{grid-template-columns:repeat(4,1fr)}}
+@media print{body{background:white}main{max-width:none;padding:0}header{background:white;color:#123d46;border:1px solid var(--line)}header p{color:var(--ink)}pre{background:#eef3f5;color:#142634;white-space:pre-wrap}section{break-inside:auto}tr,.block{break-inside:avoid}nav{display:none}}
+</style></head><body><main>
+<header><div class="label">System One SOB · Text-only fine-tuning</div>
+<h1>LoRA Architecture Guide</h1>
+<p>നമ്മുടെ <strong>Qwen3.5-4B</strong> മോഡലിൽ ഏതൊക്കെ weights പഠിക്കുന്നു, ഏതൊക്കെ frozen ആണ്, SOB text-ൽ നിന്ന് JSON പഠിക്കുന്നത് എങ്ങനെ എന്നതിന്റെ code walkthrough.</p></header>
+<nav aria-label="Guide sections"><a href="#model">Model</a><a href="#targets">Layer map</a><a href="#math">LoRA math</a><a href="#code">Project code</a><a href="#train">Training &amp; checks</a></nav>
+<section id="model"><h2>1 · ഏത് model ആണ് ഉപയോഗിക്കുന്നത്?</h2>
+<p><code>sob_engine.py</code> ഉപയോഗിക്കുന്നത് <a href="https://huggingface.co/Qwen/Qwen3.5-4B">Qwen/Qwen3.5-4B</a>, <code>Qwen3_5ForConditionalGeneration</code> class വഴിയാണ്. ഇത് vision പിന്തുണയ്ക്കുന്ന checkpoint ആണെങ്കിലും, ഈ training run-ൽ SOB text samples മാത്രമാണ് input. Vision encoder load ചെയ്തേക്കാം; image forward path ഉപയോഗിക്കുന്നില്ല, vision weights train ചെയ്യുന്നതുമില്ല.</p>
+<div class="stat"><div><strong>32</strong>language blocks</div><div><strong>24</strong>Gated DeltaNet blocks</div><div><strong>8</strong>full-attention blocks</div><div><strong>r = 8</strong>LoRA rank</div></div>
+<p>ഓരോ നാല് blocks-ലും ആദ്യം മൂന്നു <strong>linear attention</strong> (Gated DeltaNet), പിന്നെ ഒരു <strong>full attention</strong>. എല്ലാ blocks-ലും gated feed-forward network, അഥവാ MLP, ഉണ്ട്. <a href="https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json">Model config</a> ൽ hidden size 2,560, MLP intermediate size 9,216. Model-ന്റെ native context 262,144 tokens എന്നത് architecture limit ആണ്; project-ന്റെ default training budget <strong>8,192</strong> tokens ആണ്. രണ്ടും ഒന്നല്ല.</p></section>
+<section id="targets"><h2>2 · LoRA ഏത് layers-ൽ കയറുന്നു?</h2>
+<p>താഴെ layers പൂജ്യത്തിൽ നിന്ന് എണ്ണുന്നു. Full attention ഉള്ളത് <code>3, 7, 11, 15, 19, 23, 27, 31</code>. <strong>എല്ലാ 32 layers-ലെയും MLP-ക്ക് adapters ഉണ്ട്.</strong></p>
+<div class="map"><div class="block linear" aria-label="Layer 0: MLP only"><span>00</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 1: MLP only"><span>01</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 2: MLP only"><span>02</span><small>MLP only</small></div><div class="block full" aria-label="Layer 3: Full + MLP"><span>03</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 4: MLP only"><span>04</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 5: MLP only"><span>05</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 6: MLP only"><span>06</span><small>MLP only</small></div><div class="block full" aria-label="Layer 7: Full + MLP"><span>07</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 8: MLP only"><span>08</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 9: MLP only"><span>09</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 10: MLP only"><span>10</span><small>MLP only</small></div><div class="block full" aria-label="Layer 11: Full + MLP"><span>11</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 12: MLP only"><span>12</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 13: MLP only"><span>13</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 14: MLP only"><span>14</span><small>MLP only</small></div><div class="block full" aria-label="Layer 15: Full + MLP"><span>15</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 16: MLP only"><span>16</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 17: MLP only"><span>17</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 18: MLP only"><span>18</span><small>MLP only</small></div><div class="block full" aria-label="Layer 19: Full + MLP"><span>19</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 20: MLP only"><span>20</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 21: MLP only"><span>21</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 22: MLP only"><span>22</span><small>MLP only</small></div><div class="block full" aria-label="Layer 23: Full + MLP"><span>23</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 24: MLP only"><span>24</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 25: MLP only"><span>25</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 26: MLP only"><span>26</span><small>MLP only</small></div><div class="block full" aria-label="Layer 27: Full + MLP"><span>27</span><small>Full + MLP</small></div><div class="block linear" aria-label="Layer 28: MLP only"><span>28</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 29: MLP only"><span>29</span><small>MLP only</small></div><div class="block linear" aria-label="Layer 30: MLP only"><span>30</span><small>MLP only</small></div><div class="block full" aria-label="Layer 31: Full + MLP"><span>31</span><small>Full + MLP</small></div></div>
+<div class="scroll"><table><thead><tr><th>Component</th><th>Adapters?</th><th>What changes during training</th></tr></thead><tbody>
+<tr><td>Full attention <code>self_attn</code> · 8 blocks</td><td>Yes: <code>q_proj</code>, <code>k_proj</code>, <code>v_proj</code>, <code>o_proj</code></td><td>Queries and the output gate, keys, values, and the output projection get learned low-rank updates.</td></tr>
+<tr><td>MLP · all 32 blocks</td><td>Yes: <code>gate_proj</code>, <code>up_proj</code>, <code>down_proj</code></td><td>Gate and expand the token features, then project back to 2,560. This MLP gate is separate from the full-attention output gate.</td></tr>
+<tr><td>Gated DeltaNet <code>linear_attn</code> · 24 blocks</td><td>No direct adapters</td><td><code>in_proj_qkv</code>, <code>in_proj_z</code>, <code>in_proj_a</code>, <code>in_proj_b</code> and <code>out_proj</code> are not on the selector. In particular, <code>out_proj</code> is not <code>o_proj</code>. These blocks still contribute to the forward pass and their MLPs are adapted.</td></tr>
+<tr><td>Vision encoder, token embeddings, normalization, LM head</td><td>No</td><td>Not matched by the language-block allowlist. The base model weights stay frozen.</td></tr>
+</tbody></table></div>
+<aside>“LoRA targets attention” എന്നത് ഈ project-ൽ <strong>full attention-ന്റെ projections</strong> എന്നാണ്. Linear attention-ന്റെ സ്വന്തം projection weights train ചെയ്യുന്നില്ല.</aside>
+</section>
+<section id="math"><h2>3 · LoRA, QLoRA: എന്താണ് വ്യത്യാസം?</h2>
+<p>ഒരു linear layer-ന്റെ base matrix <code>W [d_out × d_in]</code> മാറ്റാതെ, ചെറിയ <code>A [r × d_in]</code>, <code>B [d_out × r]</code> matrices train ചെയ്യുന്നു. Training-ൽ adapter branch-ൽ dropout പ്രയോഗിക്കും. Inference-ൽ dropout ഇല്ല:</p>
+<pre><code>output = W · x + (alpha / r) · B · A · x
+trainable weights per projection = r · (d_in + d_out)
+this project: r = 8, alpha = 16, scale = 2, dropout = 0.05</code></pre>
+<div class="scroll"><table><thead><tr><th>Projection</th><th>Layers</th><th>Dimensions (input → output)</th><th>Adapter weights per layer</th></tr></thead><tbody>
+<tr><td><code>q_proj</code></td><td>8</td><td>2,560 → 8,192 (queries + gate)</td><td>86,016</td></tr>
+<tr><td><code>k_proj</code>, <code>v_proj</code></td><td>8</td><td>2,560 → 1,024 each</td><td>28,672 each</td></tr>
+<tr><td><code>o_proj</code></td><td>8</td><td>4,096 → 2,560</td><td>53,248</td></tr>
+<tr><td>MLP gate, up, down</td><td>32</td><td>2,560 → 9,216 (gate/up); reverse (down)</td><td>282,624 combined</td></tr>
+</tbody></table></div>
+<p><strong>Expected from the published config and selector:</strong> 32 attention + 96 MLP projections = <strong>128 adapters</strong>, with <strong>10,616,832 trainable adapter parameters</strong> at rank 8. This is an architecture-derived estimate, not a measured run. The saved <code>experiment.json</code> reports the actual <code>adapter_parameters</code> for the loaded revision. The full base checkpoint plus adapters is checked against the challenge’s 9B cap.</p>
+<p>Default <strong>QLoRA</strong> stores eligible frozen base weights in <strong>4-bit NF4</strong>, uses double quantization and BF16 compute for quantized matmuls. This does not mean every tensor or the adapter is stored in four bits. With <code>--bf16</code>, the base loads without 4-bit quantization and still uses LoRA, not full fine-tuning. A quantized and a BF16 run should not be compared as if precision were unchanged.</p>
+</section>
+<section id="code"><h2>4 · നമ്മുടെ project-ലെ code</h2>
+<p><code>sob_engine.py → train()</code>: the selector checks both the language-block path and the projection suffix. Only parameters with <code>requires_grad=True</code> go into AdamW.</p>
+<pre><code>    if quantized:
+        model=prepare_model_for_kbit_training(model,use_gradient_checkpointing=False)
+    model.config.use_cache=False
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={&quot;use_reentrant&quot;:False})
+    targets=[n for n,_ in model.named_modules() if &quot;.language_model.layers.&quot; in &quot;.&quot;+n and
+             n.endswith((&quot;.q_proj&quot;,&quot;.k_proj&quot;,&quot;.v_proj&quot;,&quot;.o_proj&quot;,&quot;.gate_proj&quot;,&quot;.up_proj&quot;,&quot;.down_proj&quot;))]
+    if not targets:raise RuntimeError(&quot;No language-layer matches for LoRA.&quot;)
+    model=get_peft_model(model,LoraConfig(r=8,lora_alpha=16,lora_dropout=.05,
+            target_modules=targets,task_type=&quot;CAUSAL_LM&quot;))
+    params=[p for p in model.parameters() if p.requires_grad]
+    adapter_params=sum(p.numel() for p in params)
+    if count+adapter_params&gt;MAX_PARAMS:raise RuntimeError(&quot;Base and adapter exceed 9B.&quot;)
+    opt=torch.optim.AdamW(params,lr=1e-4)</code></pre>
+<p><code>sob_engine.py → supervised_batch()</code>: context, question, schema, and the assistant-response prefix are conditioning input. The reference JSON and EOS are appended to the token sequence. The <code>-100</code> mask keeps prompt positions out of the loss; the model still reads that prompt when predicting the answer.</p>
+<pre><code>    x[&quot;labels&quot;]=x[&quot;input_ids&quot;].clone()
+    x[&quot;labels&quot;][:,:start]=-100
+    return on_device(x,model)</code></pre>
+<h3>Optional runtime audit (not added to the training code)</h3>
+<p>For a deliberate future training run, this can sit immediately after <code>get_peft_model(...)</code> to inspect which parameters are trainable. Do not run a GPU job just to read this guide.</p>
+<pre><code>trainable = [(name, p.numel()) for name, p in model.named_parameters()
+             if p.requires_grad]
+print("Trainable tensors:", len(trainable))
+print("Trainable parameters:", sum(size for _, size in trainable))
+print("Example names:", [name for name, _ in trainable[:8]])
+assert all(".language_model.layers." in n and
+           ("lora_A" in n or "lora_B" in n) for n, _ in trainable)</code></pre></section>
+<section id="train"><h2>5 · Text-only training flow and what to check</h2>
+<ol>
+<li><strong>Prepare data.</strong> <code>prepare_sob.py</code> turns each official text training record into context, question, JSON Schema, and schema-checked reference. Validation and test records do not enter the training loop. The reference is the target, not a field passed as input to extraction.</li>
+<li><strong>Take a base-model measurement first.</strong> Fix the revision, precision, prompts, and validation samples. Compare the same samples after adding the trained adapter.</li>
+<li><strong>Do one optimizer step first.</strong> A microbatch is one record; <code>--accum</code> controls how many gradients are averaged per optimizer step. The project uses AdamW at <code>1e-4</code>, clips gradient norm at <code>1.0</code>, and uses gradient checkpointing. Over-budget samples are skipped and counted, not silently truncated.</li>
+<li><strong>Check the result.</strong> In the adapter run folder on Modal Volume, look for a finite training loss, <code>adapter_config.json</code>, adapter weights, and <code>experiment.json</code>. Reload with the same base revision and quantization. A successful first step verifies the pipeline, not extraction quality.</li>
+<li><strong>Judge on holdout data.</strong> Compare official SOB value accuracy, schema pass and end-to-end latency under matched conditions. Native 256K capability does not guarantee a 256K job fits on the selected L40S.</li>
+</ol>
+<p>Configured training command from the README (starts a paid Modal GPU job when run; prepare and upload the pilot dataset first):</p>
+<pre><code>modal run modal_app.py --mode train --dataset pilot --steps 1 --run smoke-01   --revision FULL_BASE_SHA</code></pre>
+<p><code>--mode export</code> is a separate step: load the BF16 base and merge the adapter to create standalone weights. The adapter-only output is smaller; the merged checkpoint is for serving or submission after verification.</p></section>
+<section><h2>Sources</h2>
+<ul><li>Local project: <code>sob_engine.py</code>, <code>modal_app.py</code>, <code>prepare_sob.py</code>, <code>README.md</code>.</li>
+<li><a href="https://huggingface.co/Qwen/Qwen3.5-4B">Qwen model card</a> · <a href="https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/config.json">published model config</a> · <a href="https://github.com/huggingface/transformers/blob/v5.11.0/src/transformers/models/qwen3_5/modeling_qwen3_5.py">Transformers v5.11.0 model implementation</a>.</li>
+<li><a href="https://huggingface.co/docs/peft/en/developer_guides/lora">Hugging Face PEFT LoRA reference</a> · <a href="https://huggingface.co/datasets/interfaze-ai/sob">Interfaze SOB dataset</a>.</li></ul>
+<p>No GPU job was started to produce this guide. Code references describe the checked local implementation.</p></section>
+</main></body></html>

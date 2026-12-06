@@ -50,6 +50,19 @@ class Contract(unittest.TestCase):
                 yield {**row,"validated_output":gold}
             with self.assertRaises(ValueError):prepare(Path(d),["text"],False,1,duplicated)
 
+    def test_schema_invalid_published_reference(self):
+        invalid={**gold,"total":"25"}
+
+        def fake(repo,config,split,streaming):
+            yield {**row,"record_id":split+"-invalid","validated_output":dump(invalid),
+                   "ground_truth":dump(gold)}
+            yield {**row,"record_id":split+"-valid","validated_output":dump(gold)}
+
+        with tempfile.TemporaryDirectory() as d:
+            splits=prepare(Path(d),["text"],False,1,fake)
+            self.assertEqual([r["record_id"] for r in splits["train"]],["train-valid"])
+            self.assertEqual([r["reference"] for r in splits["validation"]],[invalid])
+
 class Api(unittest.TestCase):
     def test_end_to_end_mock(self):
         calls=[]

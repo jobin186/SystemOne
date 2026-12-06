@@ -42,16 +42,18 @@ def schema_validator(schema):
     Draft7Validator.check_schema(schema)
     return Draft7Validator(schema)
 
+class SchemaMismatch(ValueError):
+    """A JSON value does not conform to a valid schema."""
+
 def validate(schema,value):
     err=best_match(schema_validator(schema).iter_errors(value))
     if err:
-        raise ValueError(f"Schema mismatch at {err.json_path}: {err.validator}")
+        raise SchemaMismatch(f"Schema mismatch at {err.json_path}: {err.validator}")
     return value
 
 def normalize(row, modality, split):
     s=decoded(row["json_schema"])
     ref=decoded(row["validated_output"] if row.get("validated_output") is not None else row["ground_truth"])
-    validate(s,ref)
     return {"record_id":str(row["record_id"]),"source_id":str(row.get("source_id") or row.get("source_pdf") or row.get("meeting_id") or row["record_id"]),
             "context":row["context"],"question":row["question"],"json_schema":s,"reference":ref,
             "schema_complexity":row.get("schema_complexity","unknown"),"difficulty":row.get("question_difficulty","unknown"),

@@ -15,7 +15,11 @@ vol=modal.Volume.from_name("system-one-sob-lab",create_if_missing=True)
 MODES={"extract","evaluate","train","export"}
 EVAL_SPLITS={"validation","test","image_holdout","audio_holdout"}
 
-@app.function(image=im,gpu="L40S",cpu=4,memory=24576,timeout=7200,volumes={"/store":vol})
+@app.function(
+    image=im, gpu="L40S", cpu=4, memory=24576, timeout=7200,
+    volumes={"/store": vol},
+    secrets=[modal.Secret.from_name("huggingface")],
+)
 def compute(mode,dataset,run,steps,accum,split,limit,bf16,adapter,context_limit,output_limit,payload,row,requested_revision):
     import tempfile
     from sob_contract import diagnostic,read_jsonl,validate,write_jsonl
