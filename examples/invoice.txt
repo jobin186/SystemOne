@@ -1,0 +1,5 @@
+Blue Example Supply
+Invoice number: EX-0027
+Paper | quantity 3 | unit price USD 5.50
+Envelopes | quantity 2 | unit price USD 4.25
+Invoice total: USD 25.00

@@ -1,0 +1,14 @@
+{
+  "$schema":"http://json-schema.org/draft-07/schema#",
+  "type":"object",
+  "additionalProperties":false,
+  "required":["invoice_number","total","line_items"],
+  "properties":{
+    "invoice_number":{"type":"string"},
+    "total":{"type":"number"},
+    "line_items":{"type":"array","items":{
+      "type":"object","additionalProperties":false,"required":["description","quantity","unit_price"],
+      "properties":{"description":{"type":"string"},"quantity":{"type":"integer"},"unit_price":{"type":"number"}}
+    }}
+  }
+}

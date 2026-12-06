@@ -1,0 +1,3 @@
+{"id":"guest.png","image":"guest.png","template":{"guest":{"name":"Guest's full name","phone":null,"email":null},"stay":{"room":"Room number as printed","check_in":"Check-in date as printed"}},"target":{"guest":{"name":"Anu Example","phone":"555-0104","email":null},"stay":{"room":"007","check_in":"06 Dec 2026"}}}
+{"id":"receipt.png","image":"receipt.png","template":{"merchant":null,"invoice_number":null,"total":null},"target":{"merchant":"Example Cafe","invoice_number":"INV-042","total":"INR 480.00"}}
+{"id":"booking.png","image":"booking.png","template":{"reference":null,"arrival":null,"departure":null},"target":{"reference":"B-0012","arrival":"14 Jan 2027","departure":"16 Jan 2027"}}

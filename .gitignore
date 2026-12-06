@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.env*
+/sob-data/
+/runs/
+/artifacts/
+/checkpoints/
+*.safetensors
+
+/sob-upstream/
+/checkpoints/
